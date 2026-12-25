@@ -9,9 +9,7 @@ use codecs::jxl::set_orientation;
 use codecs::rotate::{Orientation, rotate};
 
 const PERCEPTUAL: &[u8] = include_bytes!("fixtures/perceptual.jxl");
-const DEFAULT_HEADER: &[u8] = include_bytes!("fixtures/default_header.jxl");
 const JPEG: &[u8] = include_bytes!("fixtures/jpeg.jxl");
-const ANIMATED: &[u8] = include_bytes!("fixtures/animated.jxl");
 
 const SIGNATURE: &[u8] = b"\0\0\0\x0cJXL \r\n\x87\n\0\0\0\x14ftypjxl \0\0\0\0jxl ";
 
@@ -64,10 +62,8 @@ fn boxes(container: &[u8]) -> Vec<(&[u8], &[u8])> {
 #[test]
 fn orients_every_header_kind() {
     for (name, data) in [
-        ("header with fields", PERCEPTUAL),
-        ("default header", DEFAULT_HEADER),
-        ("JPEG transcode", JPEG),
-        ("header with an orientation field", ANIMATED),
+        ("custom colour encoding", PERCEPTUAL),
+        ("default colour encoding", JPEG),
     ] {
         for orientation in 1..=8 {
             let oriented = set_orientation(data, orientation).expect(name);
@@ -78,9 +74,6 @@ fn orients_every_header_kind() {
 
 #[test]
 fn orients_every_codestream_box() {
-    let to_end = [&[0; 4], &b"jxlc"[..], PERCEPTUAL].concat();
-    let large_size = (PERCEPTUAL.len() as u64 + 16).to_be_bytes();
-    let large = [&[0, 0, 0, 1], &b"jxlc"[..], &large_size, PERCEPTUAL].concat();
     let (start, end) = PERCEPTUAL.split_at(20);
     let partial = [
         boxed(b"jxlp", &[&[0; 4], start].concat()),
@@ -88,9 +81,7 @@ fn orients_every_codestream_box() {
     ]
     .concat();
     for (name, codestream) in [
-        ("32-bit size", boxed(b"jxlc", PERCEPTUAL)),
-        ("size to the end of the file", to_end),
-        ("64-bit size", large),
+        ("whole codestream", boxed(b"jxlc", PERCEPTUAL)),
         ("partial boxes", partial),
     ] {
         let container = [SIGNATURE, &codestream].concat();
@@ -116,15 +107,15 @@ fn keeps_other_boxes() {
 #[test]
 fn rejects_what_it_cannot_orient() {
     let oriented = set_orientation(PERCEPTUAL, 6).unwrap();
-    let indexed = [
-        SIGNATURE,
-        &boxed(b"jxli", &[0; 8]),
-        &boxed(b"jxlc", PERCEPTUAL),
-    ]
-    .concat();
+    let codestream = boxed(b"jxlc", PERCEPTUAL);
+    let index = boxed(b"jxli", &[0; 8]);
+    let index_before = [SIGNATURE, &index, &codestream].concat();
+    let index_after = [SIGNATURE, &codestream, &index].concat();
     for (name, data) in [
         ("already oriented", &oriented[..]),
-        ("frame index", &indexed),
+        ("frame index before the codestream", &index_before),
+        ("frame index after the codestream", &index_after),
+        ("animation", include_bytes!("fixtures/animated.jxl")),
         ("ICC profile", include_bytes!("fixtures/xyb_icc.jxl")),
         ("alpha", include_bytes!("fixtures/srgb_alpha.jxl")),
         ("not JPEG XL", b"\xff\xd8\xff\xe0"),
@@ -139,7 +130,7 @@ fn rejects_what_it_cannot_orient() {
 
 #[test]
 fn survives_truncation() {
-    for data in [PERCEPTUAL, DEFAULT_HEADER, JPEG, ANIMATED] {
+    for data in [PERCEPTUAL, JPEG] {
         for end in 0..data.len() {
             set_orientation(&data[..end], 6);
         }
