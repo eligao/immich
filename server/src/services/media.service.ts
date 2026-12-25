@@ -267,13 +267,9 @@ export class MediaService extends BaseService {
       ((image.fullsize.enabled || asset.exifInfo.projectionType === 'EQUIRECTANGULAR') &&
         !mimeTypes.isWebSupportedImage(asset.originalPath)) ||
       useEdits;
-    let isReusable = !!extracted && mimeTypes.isWebSupportedImage(` .${extracted.format}`);
-    if (extracted?.format === RawExtractedFormat.Jxl) {
-      const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
-      const needsReorientation = orientation !== ExifOrientation.Horizontal;
-      isReusable = image.fullsize.format === ImageFormat.Jxl && !needsReorientation;
-    }
-    const isConvertFullsize = isGenerateFullsize && (useEdits || !isReusable);
+    const isConvertFullsize =
+      isGenerateFullsize &&
+      (useEdits || !extracted || !this.canCopyAsFullsize(extracted.format, asset, image.fullsize.format));
 
     const bitmap = await this.mediaRepository.decodeImage(extracted ? extracted.buffer : asset.originalPath, {
       profile: image.colorspace,
@@ -290,6 +286,19 @@ export class MediaService extends BaseService {
       convertFullsize: isConvertFullsize,
       generateFullsize: isGenerateFullsize,
     };
+  }
+
+  private canCopyAsFullsize(embeddedFormat: RawExtractedFormat, asset: ThumbnailAsset, fullsizeFormat: ImageFormat) {
+    switch (embeddedFormat) {
+      case RawExtractedFormat.Jpeg: {
+        return true;
+      }
+      case RawExtractedFormat.Jxl: {
+        const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
+        const needsReorientation = orientation !== ExifOrientation.Horizontal;
+        return fullsizeFormat === ImageFormat.Jxl && !needsReorientation;
+      }
+    }
   }
 
   private async generateImageThumbnails(asset: ThumbnailAsset, { image }: SystemConfig, useEdits: boolean = false) {
@@ -372,6 +381,7 @@ export class MediaService extends BaseService {
         isTransparent,
       });
       await this.storageRepository.createOrOverwriteFile(fullsizeFile.path, extracted.buffer);
+      // JXL decoders ignore EXIF orientation, so only JPEG needs the tag
       if (extracted.format === RawExtractedFormat.Jpeg) {
         await this.mediaRepository.writeExif({ orientation: asset.exifInfo.orientation }, fullsizeFile.path);
       }
