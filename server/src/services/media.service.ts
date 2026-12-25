@@ -266,8 +266,11 @@ export class MediaService extends BaseService {
       ((image.fullsize.enabled || asset.exifInfo.projectionType === 'EQUIRECTANGULAR') &&
         !mimeTypes.isWebSupportedImage(asset.originalPath)) ||
       useEdits;
-    const isConvertFullsize =
-      isGenerateFullsize && (useEdits || !extracted || !mimeTypes.isWebSupportedImage(` .${extracted.format}`));
+    const isUpright = !asset.exifInfo.orientation || Number(asset.exifInfo.orientation) === 1;
+    const isReusableJxl =
+      extracted?.format === RawExtractedFormat.Jxl && image.fullsize.format === ImageFormat.Jxl && isUpright;
+    const isReusable = !!extracted && (mimeTypes.isWebSupportedImage(` .${extracted.format}`) || isReusableJxl);
+    const isConvertFullsize = isGenerateFullsize && (useEdits || !isReusable);
 
     const bitmap = await this.mediaRepository.decodeImage(extracted ? extracted.buffer : asset.originalPath, {
       profile: image.colorspace,
@@ -357,7 +360,7 @@ export class MediaService extends BaseService {
         fit: 'inside' as const,
       };
       promises.push(this.mediaRepository.generateThumbnail(bitmap, fullsizeOptions, fullsizeFile.path));
-    } else if (generateFullsize && extracted && extracted.format === RawExtractedFormat.Jpeg) {
+    } else if (generateFullsize && extracted) {
       fullsizeFile = this.getImageFile(asset, {
         fileType: AssetFileType.FullSize,
         format: extracted.format,
@@ -366,7 +369,9 @@ export class MediaService extends BaseService {
         isTransparent,
       });
       await this.storageRepository.createOrOverwriteFile(fullsizeFile.path, extracted.buffer);
-      await this.mediaRepository.writeExif({ orientation: asset.exifInfo.orientation }, fullsizeFile.path);
+      if (extracted.format === RawExtractedFormat.Jpeg) {
+        await this.mediaRepository.writeExif({ orientation: asset.exifInfo.orientation }, fullsizeFile.path);
+      }
     }
 
     const outputs = await Promise.all(promises);
