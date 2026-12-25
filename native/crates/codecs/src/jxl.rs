@@ -18,6 +18,10 @@ use crate::color::{
 use crate::image::{self, Image, Pixels, Samples};
 use crate::resize;
 
+mod orientation;
+
+pub use orientation::set_orientation;
+
 /// A JPEG XL image whose header has been read.
 pub struct Jxl<'a> {
     decoder: JxlDecoder,
