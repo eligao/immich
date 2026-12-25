@@ -10,6 +10,7 @@ import {
   AssetType,
   AssetVisibility,
   AudioCodec,
+  ExifOrientation,
   ImageFormat,
   ImmichWorker,
   JobName,
@@ -266,10 +267,12 @@ export class MediaService extends BaseService {
       ((image.fullsize.enabled || asset.exifInfo.projectionType === 'EQUIRECTANGULAR') &&
         !mimeTypes.isWebSupportedImage(asset.originalPath)) ||
       useEdits;
-    const isUpright = !asset.exifInfo.orientation || Number(asset.exifInfo.orientation) === 1;
-    const isReusableJxl =
-      extracted?.format === RawExtractedFormat.Jxl && image.fullsize.format === ImageFormat.Jxl && isUpright;
-    const isReusable = !!extracted && (mimeTypes.isWebSupportedImage(` .${extracted.format}`) || isReusableJxl);
+    let isReusable = !!extracted && mimeTypes.isWebSupportedImage(` .${extracted.format}`);
+    if (extracted?.format === RawExtractedFormat.Jxl) {
+      const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
+      const needsReorientation = orientation !== ExifOrientation.Horizontal;
+      isReusable = image.fullsize.format === ImageFormat.Jxl && !needsReorientation;
+    }
     const isConvertFullsize = isGenerateFullsize && (useEdits || !isReusable);
 
     const bitmap = await this.mediaRepository.decodeImage(extracted ? extracted.buffer : asset.originalPath, {
