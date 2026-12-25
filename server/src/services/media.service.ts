@@ -297,6 +297,7 @@ export class MediaService extends BaseService {
         // "In the case of Exif orientation, this field has to be ignored by applications,
         // since the orientation in the codestream always takes precedence"
         // https://github.com/libjxl/libjxl/blob/main/doc/format_overview.md#metadata-versus-image-data
+        // So the JXL preview of a DNG rotated by EXIF orientation must be re-encoded with the rotation applied
         const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
         const needsReorientation = orientation !== ExifOrientation.Horizontal;
         return fullsizeFormat === ImageFormat.Jxl && !needsReorientation;
