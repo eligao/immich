@@ -304,6 +304,9 @@ export class MediaService extends BaseService {
         if (fullsizeFormat !== ImageFormat.Jxl) {
           return null;
         }
+
+        // Unlike JPEG, JXL decoders ignore EXIF orientation and only apply the one in the codestream
+        // https://libjxl.readthedocs.io/en/latest/api_decoder.html (JxlDecoderGetBoxType)
         const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
         const needsReorientation = orientation !== ExifOrientation.Horizontal;
         const oriented = needsReorientation
