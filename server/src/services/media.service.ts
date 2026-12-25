@@ -305,8 +305,9 @@ export class MediaService extends BaseService {
           return null;
         }
 
-        // Unlike JPEG, JXL decoders ignore EXIF orientation and only apply the one in the codestream
-        // https://libjxl.readthedocs.io/en/latest/api_decoder.html (JxlDecoderGetBoxType)
+        // "In the case of Exif orientation, this field has to be ignored by applications,
+        // since the orientation in the codestream always takes precedence"
+        // https://github.com/libjxl/libjxl/blob/main/doc/format_overview.md#metadata-versus-image-data
         const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
         const needsReorientation = orientation !== ExifOrientation.Horizontal;
         const oriented = needsReorientation
