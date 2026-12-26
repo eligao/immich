@@ -1,4 +1,11 @@
-import { decodeImage, imageDimensions, type Decode, type Step, type Transform } from '@immich/native-core';
+import {
+  decodeImage,
+  imageDimensions,
+  setJxlOrientation,
+  type Decode,
+  type Step,
+  type Transform,
+} from '@immich/native-core';
 import { Injectable } from '@nestjs/common';
 import { ExifDateTime, WriteTags, exiftool } from 'exiftool-vendored';
 import ffmpeg, { FfprobeData, FfprobeStream } from 'fluent-ffmpeg';
@@ -16,6 +23,7 @@ import {
   ColorTransfer,
   DvProfile,
   DvSignalCompatibility,
+  ExifOrientation,
   H264Profile,
   HevcProfile,
   LogLevel,
@@ -149,6 +157,10 @@ export class MediaRepository {
     const bitmap = await decodeImage(input, options);
     // the pixels are outside the JS heap, so they are freed by scope rather than left to the garbage collector
     return Object.assign(bitmap, { [Symbol.dispose]: () => bitmap.close() });
+  }
+
+  setJxlOrientation(input: Buffer, orientation: ExifOrientation): Promise<Buffer | null> {
+    return setJxlOrientation(input, orientation);
   }
 
   private transform({ size, fit = 'outside', edits = [] }: TransformOptions): Transform {

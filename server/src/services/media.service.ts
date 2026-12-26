@@ -57,6 +57,8 @@ interface UpsertFileOptions {
 
 type ThumbnailAsset = NonNullable<Awaited<ReturnType<AssetJobRepository['getForGenerateThumbnailJob']>>>;
 
+type ExtractedImage = { buffer: Buffer; format: RawExtractedFormat };
+
 const EMBEDDED_IMAGE_FORMATS: Record<string, RawExtractedFormat> = {
   JpgFromRaw2: RawExtractedFormat.Jpeg,
   JpgFromRaw: RawExtractedFormat.Jpeg,
@@ -237,7 +239,7 @@ export class MediaService extends BaseService {
     return JobStatus.Success;
   }
 
-  private async extractImage(originalPath: string, minSize: number) {
+  private async extractImage(originalPath: string, minSize: number): Promise<ExtractedImage | null> {
     let images: EmbeddedImage[];
     try {
       images = await this.mediaRepository.getEmbeddedImages(originalPath, Object.keys(EMBEDDED_IMAGE_FORMATS));
@@ -267,9 +269,11 @@ export class MediaService extends BaseService {
       ((image.fullsize.enabled || asset.exifInfo.projectionType === 'EQUIRECTANGULAR') &&
         !mimeTypes.isWebSupportedImage(asset.originalPath)) ||
       useEdits;
-    const isConvertFullsize =
-      isGenerateFullsize &&
-      (useEdits || !extracted || !this.canCopyAsFullsize(extracted.format, asset, image.fullsize.format));
+    const embeddedFullsize =
+      isGenerateFullsize && !useEdits && extracted
+        ? await this.getEmbeddedFullsize(extracted, asset, image.fullsize.format)
+        : null;
+    const isConvertFullsize = isGenerateFullsize && !embeddedFullsize;
 
     const bitmap = await this.mediaRepository.decodeImage(extracted ? extracted.buffer : asset.originalPath, {
       profile: image.colorspace,
@@ -281,26 +285,36 @@ export class MediaService extends BaseService {
     });
 
     return {
-      extracted,
       bitmap,
+      embeddedFullsize,
       convertFullsize: isConvertFullsize,
-      generateFullsize: isGenerateFullsize,
     };
   }
 
-  private canCopyAsFullsize(embeddedFormat: RawExtractedFormat, asset: ThumbnailAsset, fullsizeFormat: ImageFormat) {
-    switch (embeddedFormat) {
+  private async getEmbeddedFullsize(
+    { buffer, format }: ExtractedImage,
+    asset: ThumbnailAsset,
+    fullsizeFormat: ImageFormat,
+  ): Promise<ExtractedImage | null> {
+    switch (format) {
       case RawExtractedFormat.Jpeg: {
-        return true;
+        return { buffer, format };
       }
       case RawExtractedFormat.Jxl: {
+        if (fullsizeFormat !== ImageFormat.Jxl) {
+          return null;
+        }
+
         // "In the case of Exif orientation, this field has to be ignored by applications,
         // since the orientation in the codestream always takes precedence"
         // https://github.com/libjxl/libjxl/blob/main/doc/format_overview.md#metadata-versus-image-data
-        // Therefore, only JXL DNG previews without EXIF rotation can be reused as is
+        // Therefore, JXL DNG previews with EXIF rotation need it written to the codestream
         const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
         const needsReorientation = orientation !== ExifOrientation.Horizontal;
-        return fullsizeFormat === ImageFormat.Jxl && !needsReorientation;
+        const oriented = needsReorientation
+          ? await this.mediaRepository.setJxlOrientation(buffer, orientation)
+          : buffer;
+        return oriented && { buffer: oriented, format };
       }
     }
   }
@@ -308,7 +322,7 @@ export class MediaService extends BaseService {
   private async generateImageThumbnails(asset: ThumbnailAsset, { image }: SystemConfig, useEdits: boolean = false) {
     const original = await this.extractOriginalImage(asset, image, useEdits);
     using bitmap = original.bitmap;
-    const { generateFullsize, convertFullsize, extracted } = original;
+    const { convertFullsize, embeddedFullsize } = original;
     const { isTransparent } = bitmap;
 
     const previewFormat = image.preview.format;
@@ -376,17 +390,17 @@ export class MediaService extends BaseService {
         fit: 'inside' as const,
       };
       promises.push(this.mediaRepository.generateThumbnail(bitmap, fullsizeOptions, fullsizeFile.path));
-    } else if (generateFullsize && extracted) {
+    } else if (embeddedFullsize) {
       fullsizeFile = this.getImageFile(asset, {
         fileType: AssetFileType.FullSize,
-        format: extracted.format,
+        format: embeddedFullsize.format,
         isEdited: false,
         isProgressive: !!image.fullsize.progressive && image.fullsize.format === ImageFormat.Jpeg,
         isTransparent,
       });
-      await this.storageRepository.createOrOverwriteFile(fullsizeFile.path, extracted.buffer);
+      await this.storageRepository.createOrOverwriteFile(fullsizeFile.path, embeddedFullsize.buffer);
       // JXL decoders ignore EXIF orientation
-      if (extracted.format !== RawExtractedFormat.Jxl) {
+      if (embeddedFullsize.format !== RawExtractedFormat.Jxl) {
         await this.mediaRepository.writeExif({ orientation: asset.exifInfo.orientation }, fullsizeFile.path);
       }
     }

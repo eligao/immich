@@ -2,6 +2,7 @@ use napi::bindgen_prelude::{
     AsyncTask, Buffer, Either, Env, Error, Result, Task, ToNapiValue, TypeName,
 };
 use napi_derive::napi;
+use native_core::codecs::jxl;
 use native_core::image::{self, Decode, Transform};
 use native_core::io::{Dimensions, Encode, Source};
 use native_core::vips;
@@ -126,4 +127,10 @@ pub fn decode_image(input: Either<String, Buffer>, options: Decode) -> AsyncTask
 #[napi(ts_return_type = "Promise<Dimensions>")]
 pub fn image_dimensions(input: Either<String, Buffer>) -> AsyncTask<Work<Dimensions>> {
     Work::new(move || source(&input).dimensions())
+}
+
+/// Resolves to `null` if the image cannot be oriented without re-encoding it.
+#[napi(ts_return_type = "Promise<Buffer | null>")]
+pub fn set_jxl_orientation(input: Buffer, orientation: i32) -> AsyncTask<Work<Option<Buffer>>> {
+    Work::new(move || Ok(jxl::set_orientation(&input, orientation).map(Buffer::from)))
 }

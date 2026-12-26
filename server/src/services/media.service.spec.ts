@@ -1231,6 +1231,7 @@ describe(MediaService.name, () => {
           expect.stringMatching(/_fullsize\.jxl$/),
           extractedBuffer,
         );
+        expect(mocks.media.setJxlOrientation).not.toHaveBeenCalled();
         expect(mocks.media.writeExif).not.toHaveBeenCalled();
         expect(mocks.asset.upsertFiles).toHaveBeenCalledWith(
           expect.arrayContaining([
@@ -1245,7 +1246,34 @@ describe(MediaService.name, () => {
       },
     );
 
-    it('should convert full-size JXL preview from rotated JXL preview of RAW', async () => {
+    it('should reorient full-size JXL preview from RAW without converting it', async () => {
+      const asset = AssetFactory.from({ originalFileName: 'file.dng' }).exif({ orientation: '6' }).build();
+      const orientedBuffer = Buffer.from('oriented');
+
+      mocks.systemMetadata.get.mockResolvedValue({
+        image: { fullsize: { enabled: true, format: ImageFormat.Jxl }, extractEmbedded: true },
+      });
+      mocks.media.getEmbeddedImages.mockResolvedValue([{ tag: 'PreviewJXL', buffer: extractedBuffer }]);
+      mocks.media.getImageMetadata.mockResolvedValue({ width: 3840, height: 2160 });
+      mocks.media.setJxlOrientation.mockResolvedValue(orientedBuffer);
+      mocks.assetJob.getForGenerateThumbnailJob.mockResolvedValue(getForGenerateThumbnail(asset));
+
+      await sut.handleGenerateThumbnails({ id: asset.id });
+
+      expect(mocks.media.setJxlOrientation).toHaveBeenCalledExactlyOnceWith(extractedBuffer, 6);
+      expect(mocks.media.decodeImage).toHaveBeenCalledExactlyOnceWith(
+        extractedBuffer,
+        expect.objectContaining({ orientation: 6, size: 1440 }),
+      );
+      expect(mocks.media.generateThumbnail).toHaveBeenCalledTimes(2);
+      expect(mocks.storage.createOrOverwriteFile).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/_fullsize\.jxl$/),
+        orientedBuffer,
+      );
+      expect(mocks.media.writeExif).not.toHaveBeenCalled();
+    });
+
+    it('should convert full-size JXL preview from RAW when it cannot be reoriented', async () => {
       const asset = AssetFactory.from({ originalFileName: 'file.dng' }).exif({ orientation: '6' }).build();
 
       mocks.systemMetadata.get.mockResolvedValue({
@@ -1253,6 +1281,7 @@ describe(MediaService.name, () => {
       });
       mocks.media.getEmbeddedImages.mockResolvedValue([{ tag: 'PreviewJXL', buffer: extractedBuffer }]);
       mocks.media.getImageMetadata.mockResolvedValue({ width: 3840, height: 2160 });
+      mocks.media.setJxlOrientation.mockResolvedValue(null);
       mocks.assetJob.getForGenerateThumbnailJob.mockResolvedValue(getForGenerateThumbnail(asset));
 
       await sut.handleGenerateThumbnails({ id: asset.id });
