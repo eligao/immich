@@ -1208,6 +1208,69 @@ describe(MediaService.name, () => {
       );
     });
 
+    it.each([{ orientation: null }, { orientation: '1' }])(
+      'should extract full-size JXL preview from RAW when orientation is $orientation',
+      async ({ orientation }) => {
+        const asset = AssetFactory.from({ originalFileName: 'file.dng' }).exif({ orientation }).build();
+
+        mocks.systemMetadata.get.mockResolvedValue({
+          image: { fullsize: { enabled: true, format: ImageFormat.Jxl }, extractEmbedded: true },
+        });
+        mocks.media.getEmbeddedImages.mockResolvedValue([{ tag: 'PreviewJXL', buffer: extractedBuffer }]);
+        mocks.media.getImageMetadata.mockResolvedValue({ width: 3840, height: 2160 });
+        mocks.assetJob.getForGenerateThumbnailJob.mockResolvedValue(getForGenerateThumbnail(asset));
+
+        await sut.handleGenerateThumbnails({ id: asset.id });
+
+        expect(mocks.media.decodeImage).toHaveBeenCalledExactlyOnceWith(
+          extractedBuffer,
+          expect.objectContaining({ size: 1440 }),
+        );
+        expect(mocks.media.generateThumbnail).toHaveBeenCalledTimes(2);
+        expect(mocks.storage.createOrOverwriteFile).toHaveBeenCalledExactlyOnceWith(
+          expect.stringMatching(/_fullsize\.jxl$/),
+          extractedBuffer,
+        );
+        expect(mocks.media.writeExif).not.toHaveBeenCalled();
+        expect(mocks.asset.upsertFiles).toHaveBeenCalledWith(
+          expect.arrayContaining([
+            expect.objectContaining({
+              type: AssetFileType.FullSize,
+              path: expect.stringMatching(/_fullsize\.jxl$/),
+              isEdited: false,
+              isProgressive: false,
+            }),
+          ]),
+        );
+      },
+    );
+
+    it('should convert full-size JXL preview from rotated JXL preview of RAW', async () => {
+      const asset = AssetFactory.from({ originalFileName: 'file.dng' }).exif({ orientation: '6' }).build();
+
+      mocks.systemMetadata.get.mockResolvedValue({
+        image: { fullsize: { enabled: true, format: ImageFormat.Jxl }, extractEmbedded: true },
+      });
+      mocks.media.getEmbeddedImages.mockResolvedValue([{ tag: 'PreviewJXL', buffer: extractedBuffer }]);
+      mocks.media.getImageMetadata.mockResolvedValue({ width: 3840, height: 2160 });
+      mocks.assetJob.getForGenerateThumbnailJob.mockResolvedValue(getForGenerateThumbnail(asset));
+
+      await sut.handleGenerateThumbnails({ id: asset.id });
+
+      expect(mocks.media.decodeImage).toHaveBeenCalledExactlyOnceWith(extractedBuffer, {
+        profile: Colorspace.P3,
+        strict: true,
+        orientation: 6,
+      });
+      expect(mocks.media.generateThumbnail).toHaveBeenCalledTimes(3);
+      expect(mocks.media.generateThumbnail).toHaveBeenCalledWith(
+        fullsizeBuffer,
+        expect.objectContaining({ format: ImageFormat.Jxl }),
+        expect.stringMatching(/_fullsize\.jxl$/),
+      );
+      expect(mocks.storage.createOrOverwriteFile).not.toHaveBeenCalled();
+    });
+
     it('should generate full-size preview directly from RAW images when extractEmbedded is false', async () => {
       const asset = AssetFactory.from({ originalFileName: 'file.dng' }).exif().build();
 
@@ -1555,6 +1618,26 @@ describe(MediaService.name, () => {
         expect.anything(),
         expect.stringContaining('fullsize_edited.jpeg'),
       );
+    });
+
+    it('should convert the edited full-size file from an embedded JXL preview', async () => {
+      const asset = AssetFactory.from({ originalFileName: 'file.dng' }).exif({ orientation: null }).edit().build();
+      mocks.systemMetadata.get.mockResolvedValue({
+        image: { fullsize: { enabled: true, format: ImageFormat.Jxl }, extractEmbedded: true },
+      });
+      mocks.media.getEmbeddedImages.mockResolvedValue([{ tag: 'PreviewJXL', buffer: extractedBuffer }]);
+      mocks.media.getImageMetadata.mockResolvedValue({ width: 3840, height: 2160 });
+      mocks.assetJob.getForGenerateThumbnailJob.mockResolvedValue(getForGenerateThumbnail(asset));
+
+      await sut.handleAssetEditThumbnailGeneration({ id: asset.id });
+
+      expect(mocks.media.generateThumbnail).toHaveBeenCalledTimes(3);
+      expect(mocks.media.generateThumbnail).toHaveBeenCalledWith(
+        fullsizeBuffer,
+        expect.objectContaining({ format: ImageFormat.Jxl }),
+        expect.stringMatching(/_fullsize_edited\.jxl$/),
+      );
+      expect(mocks.storage.createOrOverwriteFile).not.toHaveBeenCalled();
     });
 
     it('should generate the original thumbhash if no edits exist', async () => {

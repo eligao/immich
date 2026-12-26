@@ -10,6 +10,7 @@ import {
   AssetType,
   AssetVisibility,
   AudioCodec,
+  ExifOrientation,
   ImageFormat,
   ImmichWorker,
   JobName,
@@ -267,7 +268,8 @@ export class MediaService extends BaseService {
         !mimeTypes.isWebSupportedImage(asset.originalPath)) ||
       useEdits;
     const isConvertFullsize =
-      isGenerateFullsize && (useEdits || !extracted || !mimeTypes.isWebSupportedImage(` .${extracted.format}`));
+      isGenerateFullsize &&
+      (useEdits || !extracted || !this.canCopyAsFullsize(extracted.format, asset, image.fullsize.format));
 
     const bitmap = await this.mediaRepository.decodeImage(extracted ? extracted.buffer : asset.originalPath, {
       profile: image.colorspace,
@@ -284,6 +286,23 @@ export class MediaService extends BaseService {
       convertFullsize: isConvertFullsize,
       generateFullsize: isGenerateFullsize,
     };
+  }
+
+  private canCopyAsFullsize(embeddedFormat: RawExtractedFormat, asset: ThumbnailAsset, fullsizeFormat: ImageFormat) {
+    switch (embeddedFormat) {
+      case RawExtractedFormat.Jpeg: {
+        return true;
+      }
+      case RawExtractedFormat.Jxl: {
+        // "In the case of Exif orientation, this field has to be ignored by applications,
+        // since the orientation in the codestream always takes precedence"
+        // https://github.com/libjxl/libjxl/blob/main/doc/format_overview.md#metadata-versus-image-data
+        // Therefore, only JXL DNG previews without EXIF rotation can be reused as is
+        const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
+        const needsReorientation = orientation !== ExifOrientation.Horizontal;
+        return fullsizeFormat === ImageFormat.Jxl && !needsReorientation;
+      }
+    }
   }
 
   private async generateImageThumbnails(asset: ThumbnailAsset, { image }: SystemConfig, useEdits: boolean = false) {
@@ -357,7 +376,7 @@ export class MediaService extends BaseService {
         fit: 'inside' as const,
       };
       promises.push(this.mediaRepository.generateThumbnail(bitmap, fullsizeOptions, fullsizeFile.path));
-    } else if (generateFullsize && extracted && extracted.format === RawExtractedFormat.Jpeg) {
+    } else if (generateFullsize && extracted) {
       fullsizeFile = this.getImageFile(asset, {
         fileType: AssetFileType.FullSize,
         format: extracted.format,
@@ -366,7 +385,10 @@ export class MediaService extends BaseService {
         isTransparent,
       });
       await this.storageRepository.createOrOverwriteFile(fullsizeFile.path, extracted.buffer);
-      await this.mediaRepository.writeExif({ orientation: asset.exifInfo.orientation }, fullsizeFile.path);
+      // JXL decoders ignore EXIF orientation
+      if (extracted.format !== RawExtractedFormat.Jxl) {
+        await this.mediaRepository.writeExif({ orientation: asset.exifInfo.orientation }, fullsizeFile.path);
+      }
     }
 
     const outputs = await Promise.all(promises);
