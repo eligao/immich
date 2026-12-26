@@ -385,8 +385,8 @@ export class MediaService extends BaseService {
         isTransparent,
       });
       await this.storageRepository.createOrOverwriteFile(fullsizeFile.path, extracted.buffer);
-      // JXL decoders ignore EXIF orientation, so only JPEG needs the tag
-      if (extracted.format === RawExtractedFormat.Jpeg) {
+      // JXL decoders ignore EXIF orientation
+      if (extracted.format !== RawExtractedFormat.Jxl) {
         await this.mediaRepository.writeExif({ orientation: asset.exifInfo.orientation }, fullsizeFile.path);
       }
     }
